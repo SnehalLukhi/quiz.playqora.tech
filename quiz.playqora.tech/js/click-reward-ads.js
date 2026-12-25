@@ -1,7 +1,8 @@
 /**
  * click-reward-ads.js
  *
- * UTM: pehle 4 clicks → reward SIRF upar overlay
+ * URL me koi bhi utm_ tag: page load par seedha reward ad (mobile + desktop, koi popup nahi)
+ * UTM session, mobile: pehle 4 clicks → reward SIRF upar overlay
  * Peeche screen (mobile ya desktop) FIX rehti hai — left/move NAHI
  * Non-UTM: interstitial pehle jaisa
  */
@@ -15,12 +16,9 @@
     enabled: true,
     maxRewardClicks: 4,
     storageKey: "qs_utm_btn_click_count",
-    onloadStorageKey: "qs_utm_onload_reward",
-onloadReward: true,
-onloadDelayMs: 1200,
+    onloadReward: true,
+    onloadDelayMs: 1200,
     utmFlagKey: "qs_utm_session",
-    utmKey: "utm_campign",
-    utmVal: "allcountry",
     cooldownMs: 2000,
     mobileOnly: true,
     mobileMaxWidth: 768,
@@ -52,49 +50,42 @@ onloadDelayMs: 1200,
     console.log.apply(console, args);
   }
 
-  function detectAndPersistUtm() {
+  // URL me utm_ tags hain to session flag set karo aur URL clean karo.
+  // Script load hote hi chalta hai, taaki auto-reward ko flag mile aur popup na aaye.
+  function captureUtmFromUrl() {
     try {
-      // Pehle se flag (auto-reward ne UTM strip kiya ho to bhi)
-      if (sessionStorage.getItem(CONFIG.utmFlagKey) === "1") {
-        log("UTM via session flag");
-        return true;
-      }
-
       var url = new URL(window.location.href);
       var params = url.searchParams;
-      var utmVal = params.get(CONFIG.utmKey) || params.get("utm_campaign");
+      var utmKeys = Array.from(params.keys()).filter(function (k) {
+        return /^utm_/i.test(k);
+      });
+      if (!utmKeys.length) return false;
 
-      if (utmVal === CONFIG.utmVal) {
-        sessionStorage.setItem(CONFIG.utmFlagKey, "1");
-        [
-          "utm_campign",
-          "utm_source",
-          "utm_medium",
-          "utm_campaign",
-          "utm_term",
-          "utm_content",
-          "utm_id"
-        ].forEach(function (k) {
-          params.delete(k);
-        });
-        history.replaceState(
-          null,
-          document.title,
-          url.pathname + (params.toString() ? "?" + params.toString() : "")
-        );
-        log("UTM detected in URL → session ACTIVE");
-        return true;
-      }
-
-      if (window.__sessionActive === true) {
-        sessionStorage.setItem(CONFIG.utmFlagKey, "1");
-        log("UTM via __sessionActive");
-        return true;
-      }
+      utmKeys.forEach(function (k) {
+        params.delete(k);
+      });
+      var qs = params.toString();
+      history.replaceState(
+        null,
+        document.title,
+        url.pathname + (qs ? "?" + qs : "") + url.hash
+      );
+      sessionStorage.setItem(CONFIG.utmFlagKey, "1");
+      log("UTM detected in URL → session ACTIVE");
+      return true;
     } catch (e) {
       log("UTM detect error", e && e.message);
+      return false;
     }
-    return false;
+  }
+
+  function isUtmSession() {
+    if (landedWithUtm || window.__sessionActive === true) return true;
+    try {
+      return sessionStorage.getItem(CONFIG.utmFlagKey) === "1";
+    } catch (e) {
+      return false;
+    }
   }
 
   function getClickCount() {
@@ -365,20 +356,11 @@ onloadDelayMs: 1200,
     });
   }
 
- function showOnloadReward() {
-  if (!CONFIG.onloadReward) return;
-  try {
-    if (sessionStorage.getItem(CONFIG.onloadStorageKey) === "1") {
-      log("UTM onload reward already shown this session");
-      return;
-    }
-    sessionStorage.setItem(CONFIG.onloadStorageKey, "1");
-  } catch (e) {}
-
-  window.__skipNextInterstitial = true;
-  log("UTM mobile first page load → reward overlay");
-  showRewardedAd("onload");
-}
+  function showOnloadReward() {
+    window.__skipNextInterstitial = true;
+    log("UTM landing → reward overlay");
+    showRewardedAd("onload");
+  }
 
   function onUserClick(ev) {
     if (!isUtmUser || !CONFIG.enabled) return;
@@ -401,7 +383,7 @@ onloadDelayMs: 1200,
 
   function init() {
     cleanupMarks();
-    isUtmUser = detectAndPersistUtm();
+    isUtmUser = isUtmSession();
 
     window.ClickRewardAds = {
       config: CONFIG,
@@ -420,15 +402,16 @@ onloadDelayMs: 1200,
       return;
     }
 
-    if (!isMobileView()) {
-      log("UTM desktop/system → click reward OFF (mobile only)");
-      return;
+    // Landing reward: mobile aur desktop dono
+    if (landedWithUtm && CONFIG.enabled && CONFIG.onloadReward) {
+      setTimeout(showOnloadReward, CONFIG.onloadDelayMs);
     }
 
-   document.addEventListener("click", onUserClick, true);
-log("UTM mobile → onload reward + pehle 4 clicks");
-setTimeout(showOnloadReward, CONFIG.onloadDelayMs);
+    // Click reward: sirf mobile (onUserClick check karta hai)
+    document.addEventListener("click", onUserClick, true);
   }
+
+  var landedWithUtm = captureUtmFromUrl();
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
